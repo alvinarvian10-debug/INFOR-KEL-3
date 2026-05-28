@@ -1,0 +1,1818 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SIM Sarpras MAN 2 Kota Kediri - SarpRAM</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+    <link
+        href="https://fonts.googleapis.com/css2 family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Bebas+Neue&family=Anton&family=Heebo:wght@900&display=swap"
+        rel="stylesheet">
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getFirestore, collection, addDoc, onSnapshot, updateDoc, doc, query, orderBy, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+        // === KONFIGURASI FIREBASE CLOUD ASLI ===
+        const firebaseConfig = {
+            apiKey: "AIzaSyBm-8gKMhZM72cXfcXMSWA6hZLrIkhkMeI",
+            authDomain: "sarpras-k3.firebaseapp.com",
+            projectId: "sarpras-k3",
+            storageBucket: "sarpras-k3.firebasestorage.app",
+            messagingSenderId: "363348521714",
+            appId: "1:363348521714:web:1143d02cf6d758e999566b"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+
+        window.currentUser = null;
+        window.db = db;
+        window.batasPinjamGlobal = 2;
+        window.allFasilitas = [];
+        window.facilityIds = {};
+
+        // === KONTROL POP-UP & TOAST ===
+        window.showToast = (msg, type = 'success') => {
+            const toast = document.getElementById('custom-toast');
+            toast.innerHTML = type === 'success' ? `<i class="ti ti-circle-check-filled"></i> ${msg}` : `<i class="ti ti-alert-triangle-filled"></i> ${msg}`;
+            toast.className = `toast show ${type}`;
+            setTimeout(() => toast.className = 'toast', 3000);
+        };
+
+        window.showSuccessModal = (title, message) => {
+            const modal = document.getElementById('success-pop-modal');
+            document.getElementById('success-modal-title').innerText = title;
+            document.getElementById('success-modal-msg').innerText = message;
+            modal.style.display = 'flex';
+        };
+
+        window.closeSuccessModal = () => {
+            document.getElementById('success-pop-modal').style.display = 'none';
+        };
+
+        window.showModal = (title, bodyHtml, confirmText, confirmCallback, isDanger = false) => {
+            document.getElementById('modal-title').innerText = title;
+            document.getElementById('modal-body').innerHTML = bodyHtml;
+            const btn = document.getElementById('modal-confirm-btn');
+            if (confirmText) {
+                document.getElementById('modal-footer').style.display = 'flex';
+                btn.innerText = confirmText;
+                btn.className = isDanger ? 'btn btn-danger' : 'btn btn-primary';
+                btn.onclick = () => { confirmCallback(); window.closeModal(); };
+            } else {
+                document.getElementById('modal-footer').style.display = 'none';
+            }
+            document.getElementById('custom-modal').style.display = 'flex';
+        };
+
+        window.closeModal = () => {
+            document.getElementById('custom-modal').style.display = 'none';
+        };
+
+        window.toggleSidebar = () => {
+            document.getElementById('sidebar').classList.toggle('show');
+            document.getElementById('sidebar-overlay').classList.toggle('show');
+        };
+
+        window.viewFullImage = (src) => {
+            window.showModal("Foto Bukti Kerusakan", `<img src="${src}" style="width:100%; border-radius:12px; box-shadow:0 4px 12px rgba(0,0,0,0.15);">`, "Tutup", () => { });
+        };
+
+        // === HELPER KOMPRESI FOTO (Base64 ke Cloud Firestore) ===
+        function compressImage(file) {
+            return new Promise((resolve) => {
+                const reader = new FileReader();
+                reader.readAsDataURL(file);
+                reader.onload = (event) => {
+                    const img = new Image();
+                    img.src = event.target.result;
+                    img.onload = () => {
+                        const canvas = document.createElement('canvas');
+                        const MAX_WIDTH = 450;
+                        let width = img.width;
+                        let height = img.height;
+
+                        if (width > MAX_WIDTH) {
+                            height *= MAX_WIDTH / width;
+                            width = MAX_WIDTH;
+                        }
+                        canvas.width = width;
+                        canvas.height = height;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, width, height);
+                        resolve(canvas.toDataURL('image/jpeg', 0.6));
+                    };
+                };
+            });
+        }
+
+        // === LOGIC AUTH ===
+        window.handleLogin = () => {
+            const user = document.getElementById('username').value.toLowerCase().trim();
+            const pass = document.getElementById('password').value;
+            const role = document.getElementById('role').value;
+
+            if ((user === 'siswa' && pass === 'siswa123' && role === 'siswa') ||
+                (user === 'siswa2' && pass === 'siswa123' && role === 'siswa') ||
+                (user === 'pic' && pass === 'pic123' && role === 'pic') ||
+                (user === 'admin' && pass === 'admin123' && role === 'admin')) {
+
+                const loginSound = new Audio('mambo_umamusume.mp3');
+                loginSound.play().catch(e => console.log("Audio didukung setelah interaksi"));
+
+                let displayName = 'Siswa';
+                if (user === 'siswa') displayName = 'Siswa 1 (Satu)';
+                if (user === 'siswa2') displayName = 'Siswa 2 (Dua)';
+                if (user === 'pic') displayName = 'PIC';
+                if (user === 'admin') displayName = 'Admin';
+
+                window.currentUser = { id: user, name: displayName, role: role };
+                window.showToast("Login Berhasil! Mengunduh enkripsi data cloud...", "success");
+
+                const loginBox = document.querySelector('.login-card-section');
+                if (loginBox) {
+                    loginBox.style.transform = 'translateY(100px)';
+                    loginBox.style.opacity = '0';
+                }
+                document.getElementById('login-page').style.opacity = '0';
+
+                setTimeout(() => {
+                    document.getElementById('login-page').style.display = 'none';
+                    document.getElementById('app-page').style.display = 'block';
+                    setupUI();
+                    listenToFirebase();
+                    window.loadPengaturan();
+                }, 800);
+
+            } else {
+                window.showToast("Username/Password/Role salah!", "error");
+                const loginSection = document.querySelector('.login-card-section');
+                loginSection.style.animation = 'shake 0.4s ease-in-out';
+                setTimeout(() => loginSection.style.animation = '', 400);
+            }
+        };
+
+        // === UI SETUP ===
+        function setupUI() {
+            document.getElementById('user-display').innerText = window.currentUser.name;
+            document.getElementById('role-display').innerText = window.currentUser.role === 'pic' ? 'PIC Fasilitas' : window.currentUser.role === 'admin' ? 'Admin Sarpras' : 'Siswa';
+
+            const menu = document.getElementById('sidebar-menu');
+            if (window.currentUser.role === 'pic') {
+                menu.innerHTML = `
+                    <div class="nav-item active" onclick="switchMenu('pic-dashboard', this)"><i class="ti ti-layout-dashboard"></i> Dashboard</div>
+                    <div class="nav-item" onclick="switchMenu('pic-permintaan', this)"><i class="ti ti-inbox"></i> Permintaan Masuk <span class="badge bg-orange" id="badge-permintaan">0</span></div>
+                    <div class="nav-item" onclick="switchMenu('pic-jadwal', this)"><i class="ti ti-calendar-event"></i> Jadwal Fasilitas</div>
+                    <div class="nav-item" onclick="switchMenu('pic-notif', this)"><i class="ti ti-bell"></i> Notifikasi <span class="badge bg-red" id="badge-notif">0</span></div>
+                `;
+                switchMenu('pic-dashboard', menu.children[0]);
+            } else if (window.currentUser.role === 'admin') {
+                menu.innerHTML = `
+                    <div class="nav-item active" onclick="switchMenu('admin-dashboard', this)"><i class="ti ti-layout-dashboard"></i> Beranda Admin</div>
+                    <div class="nav-item" onclick="switchMenu('admin-master', this)"><i class="ti ti-building"></i> Master Fasilitas</div>
+                    <div class="nav-item" onclick="switchMenu('admin-kerusakan', this)"><i class="ti ti-alert-triangle"></i> Log Kerusakan</div>
+                    <div class="nav-item" onclick="switchMenu('admin-analitik', this)"><i class="ti ti-chart-bar"></i> Laporan & Analitik</div>
+                    <div class="nav-item" onclick="switchMenu('admin-pengaturan', this)"><i class="ti ti-settings"></i> Pengaturan</div>
+                `;
+                switchMenu('admin-dashboard', menu.children[0]);
+            } else {
+                menu.innerHTML = `
+                    <div class="nav-item active" onclick="switchMenu('siswa-form', this)"><i class="ti ti-edit"></i> Pinjam Fasilitas</div>
+                    <div class="nav-item" onclick="switchMenu('siswa-status', this)"><i class="ti ti-history"></i> Status Saya</div>
+                    <div class="nav-item" onclick="switchMenu('siswa-kembali', this)"><i class="ti ti-refresh"></i> Pengembalian Barang</div>
+                    <div class="nav-item" onclick="switchMenu('siswa-lapor', this)"><i class="ti ti-alert-circle"></i> Lapor Kerusakan</div>
+                `;
+                switchMenu('siswa-form', menu.children[0]);
+                generateJamMulaiOptions();
+            }
+        }
+
+        window.switchMenu = (pageId, el) => {
+            document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+            if (el) el.classList.add('active');
+            document.querySelectorAll('.inner-page').forEach(p => p.style.display = 'none');
+            document.getElementById('page-' + pageId).style.display = 'block';
+
+            if (window.innerWidth <= 1024) {
+                document.getElementById('sidebar').classList.remove('show');
+                document.getElementById('sidebar-overlay').classList.remove('show');
+            }
+        };
+
+        // === REAL-TIME DATA LISTENERS ===
+        function listenToFirebase() {
+            onSnapshot(query(collection(db, "peminjaman"), orderBy("timestamp", "desc")), (snapshot) => {
+                let pendingCount = 0;
+                let htmlPermintaan = '', htmlSiswaStatus = '', htmlSiswaKembali = '', htmlJadwalPic = '';
+
+                let totalPinjam = 0, totalDisetujui = 0, totalDitolak = 0, totalMenunggu = 0, totalKembali = 0;
+                let htmlAnalitikTable = '';
+
+                snapshot.forEach((docSnap) => {
+                    const data = docSnap.data();
+                    const id = docSnap.id;
+                    const tujuanText = data.tujuan ? data.tujuan : 'Tidak ada keterangan';
+                    const listBarangText = data.itemsSummary ? data.itemsSummary : 'Hanya Ruangan';
+
+                    totalPinjam++;
+                    if (data.status === "Disetujui") totalDisetujui++;
+                    else if (data.status === "Ditolak") totalDitolak++;
+                    else if (data.status === "Menunggu") totalMenunggu++;
+                    else if (data.status === "Sudah Dikembalikan") totalKembali++;
+
+                    let badgeAnalitik = 'bg-blue-soft';
+                    if (data.status === 'Disetujui') badgeAnalitik = 'bg-green';
+                    else if (data.status === 'Menunggu') badgeAnalitik = 'bg-orange';
+                    else if (data.status === 'Ditolak') badgeAnalitik = 'bg-red';
+
+                    htmlAnalitikTable += `
+                        <tr>
+                            <td><b>${data.peminjam}</b></td>
+                            <td>${data.fasilitas}<br><small class="text-muted">Tujuan: ${tujuanText}</small><br><small style="color:var(--b1); font-weight:600;"><i class="ti ti-box"></i> Barang: ${listBarangText}</small></td>
+                            <td>${data.tanggal}<br><small class="text-muted">Jam ${data.jamMulai}-${data.jamSelesai}</small></td>
+                            <td><span class="badge ${badgeAnalitik}">${data.status}</span></td>
+                        </tr>
+                    `;
+
+                    if (data.status === "Menunggu") pendingCount++;
+
+                    if (data.status === "Menunggu") {
+                        htmlPermintaan += `
+                        <tr style="background: rgba(249, 115, 22, 0.05);">
+                            <td><b>${data.peminjam}</b><br><small class="text-muted">${data.fasilitas}</small></td>
+                            <td>${data.tanggal} (Jam: ${data.jamMulai} - ${data.jamSelesai})<br>
+                                <small style="color:#1e40af; font-weight:600;"><i class="ti ti-target"></i> Tujuan: ${tujuanText}</small><br>
+                                <small style="color:#c2410c; font-weight:600;"><i class="ti ti-box"></i> Inventaris: ${listBarangText}</small>
+                            </td>
+                            <td>
+                                <button class="btn btn-success btn-icon" onclick="updateStatus('${id}', 'Disetujui')" title="Setujui"><i class="ti ti-check"></i></button>
+                                <button class="btn btn-danger btn-icon" onclick="updateStatus('${id}', 'Ditolak')" title="Tolak"><i class="ti ti-x"></i></button>
+                            </td>
+                        </tr>`;
+                    } else if (window.currentUser.role === 'pic') {
+                        htmlPermintaan += `
+                        <tr>
+                            <td><b>${data.peminjam}</b><br><small class="text-muted">${data.fasilitas}</small></td>
+                            <td>${data.tanggal} (Jam: ${data.jamMulai} - ${data.jamSelesai})<br>
+                                <small style="color:#64748b;"><i class="ti ti-target"></i> ${tujuanText}</small><br>
+                                <small style="color:#64748b;"><i class="ti ti-box"></i> Barang: ${listBarangText}</small>
+                            </td>
+                            <td><span class="badge ${badgeAnalitik}">${data.status}</span></td>
+                        </tr>`;
+                    }
+
+                    if (data.status === "Disetujui") {
+                        htmlJadwalPic += `
+                        <div class="schedule-card animate-pop-in" onclick="manageJadwalClick('${id}', '${data.fasilitas}')">
+                            <div class="schedule-time"><i class="ti ti-clock"></i> Jam ${data.jamMulai} - ${data.jamSelesai}</div>
+                            <div class="schedule-details">
+                                <h3>${data.fasilitas}</h3>
+                                <p>Peminjam: <b>${data.peminjam}</b> | Tgl: ${data.tanggal}</p>
+                                <p style="margin-top:5px; color:#1e40af; font-size:12px; font-weight:600;"><i class="ti ti-target"></i> Kegiatan: ${tujuanText}</p>
+                                <p style="margin-top:2px; color:#047857; font-size:12px; font-weight:600;"><i class="ti ti-box"></i> Barang Bawaan: ${listBarangText}</p>
+                            </div>
+                        </div>`;
+                    }
+
+                    if (window.currentUser.role === 'siswa' && data.peminjam === window.currentUser.name) {
+                        htmlSiswaStatus += `
+                        <div class="card status-card-flex animate-pop-in">
+                            <div>
+                                <b style="font-size:16px;">${data.fasilitas}</b>
+                                <div style="color:#64748b; font-size:13px; margin-top:4px;">
+                                    <i class="ti ti-calendar"></i> ${data.tanggal} | <i class="ti ti-clock"></i> Jam ke-${data.jamMulai} s/d ${data.jamSelesai}
+                                </div>
+                                <div style="color:#1e40af; font-size:13px; margin-top:6px; font-weight:600;">
+                                    <i class="ti ti-target"></i> Tujuan: ${tujuanText}
+                                </div>
+                                <div style="color:#047857; font-size:13px; margin-top:4px; font-weight:600;">
+                                    <i class="ti ti-box"></i> Request Alat: ${listBarangText}
+                                </div>
+                            </div>
+                            <span class="badge ${badgeAnalitik}" style="font-size:13px;">${data.status}</span>
+                        </div>`;
+
+                        if (data.status === "Disetujui") {
+                            htmlSiswaKembali += `
+                            <div class="card status-card-flex animate-pop-in" style="border-left: 5px solid var(--b2);">
+                                <div style="flex:1;">
+                                    <b style="font-size:16px; color:var(--b1);">${data.fasilitas}</b>
+                                    <p style="margin:4px 0; font-size:13px; color:#475569;"><i class="ti ti-calendar"></i> Pemakaian: ${data.tanggal} (Jam ${data.jamMulai}-${data.jamSelesai})</p>
+                                    <p style="margin:4px 0; font-size:13px; color:#047857; font-weight:600;"><i class="ti ti-box"></i> Daftar Barang Dipinjam: ${listBarangText}</p>
+                                </div>
+                                <button class="btn btn-success" onclick="kembalikanBarang('${id}')"><i class="ti ti-refresh"></i> Kembalikan Barang</button>
+                            </div>`;
+                        }
+                    }
+                });
+
+                if (window.currentUser.role === 'pic') {
+                    if (document.getElementById('pic-table-permintaan')) document.getElementById('pic-table-permintaan').innerHTML = htmlPermintaan || '<tr><td colspan="3" style="text-align:center; color:#64748b;">Tidak ada permintaan.</td></tr>';
+                    if (document.getElementById('badge-permintaan')) document.getElementById('badge-permintaan').innerText = pendingCount;
+                    if (document.getElementById('stat-pic-menunggu')) document.getElementById('stat-pic-menunggu').innerText = pendingCount;
+                    if (document.getElementById('stat-pic-total')) document.getElementById('stat-pic-total').innerText = snapshot.size;
+                    if (document.getElementById('pic-schedule-container')) document.getElementById('pic-schedule-container').innerHTML = htmlJadwalPic || '<p class="text-muted" style="text-align:center; padding:20px;">Belum ada jadwal peminjaman aktif hari ini.</p>';
+                } else if (window.currentUser.role === 'siswa') {
+                    if (document.getElementById('status-list')) document.getElementById('status-list').innerHTML = htmlSiswaStatus || '<p class="text-muted">Belum ada riwayat pengajuan peminjaman.</p>';
+                    if (document.getElementById('siswa-kembali-list')) document.getElementById('siswa-kembali-list').innerHTML = htmlSiswaKembali || '<p class="text-muted" style="padding:15px; background:white; border-radius:10px; border:1px dashed #cbd5e1; text-align:center;">Tidak ada barang laboratorium yang sedang kamu pinjam saat ini.</p>';
+                } else if (window.currentUser.role === 'admin') {
+                    if (document.getElementById('stat-admin-total')) document.getElementById('stat-admin-total').innerText = totalPinjam;
+                    if (document.getElementById('stat-admin-setuju')) document.getElementById('stat-admin-setuju').innerText = totalDisetujui + totalKembali;
+                    if (document.getElementById('stat-admin-tolak')) document.getElementById('stat-admin-tolak').innerText = totalDitolak;
+                    if (document.getElementById('stat-admin-tunggu')) document.getElementById('stat-admin-tunggu').innerText = totalMenunggu;
+                    if (document.getElementById('admin-table-analitik')) document.getElementById('admin-table-analitik').innerHTML = htmlAnalitikTable || '<tr><td colspan="4" style="text-align:center;">Belum ada data peminjaman.</td></tr>';
+                }
+            });
+
+            onSnapshot(query(collection(db, "fasilitas"), orderBy("timestamp", "asc")), (snapshot) => {
+                let htmlAdmin = '', htmlSiswa = '';
+                window.allFasilitas = [];
+                window.facilityIds = {};
+
+                snapshot.forEach(docSnap => {
+                    const d = docSnap.data();
+                    window.allFasilitas.push({ id: docSnap.id, ...d });
+                    window.facilityIds[d.nama] = docSnap.id;
+
+                    let itemsInfo = '';
+                    if (d.items && d.items.length > 0) {
+                        itemsInfo = '<br><small style="color:#475569; font-weight:600;"><i class="ti ti-box"></i> Stok: ' + d.items.map(i => `${i.name} (${i.currentStock}/${i.totalStock})`).join(', ') + '</small>';
+                    } else {
+                        itemsInfo = '<br><small class="text-muted"><i>Tidak ada inventaris barang khusus</i></small>';
+                    }
+
+                    htmlAdmin += `<tr onclick="editMaster('${docSnap.id}', '${d.nama}')" style="cursor:pointer;" title="Klik untuk edit">
+                        <td><b>${d.nama}</b>${itemsInfo}</td><td><span class="badge bg-blue-soft">${d.kategori}</span></td><td>${d.pic}</td>
+                    </tr>`;
+
+                    htmlSiswa += `<div class="fac-box fac-interactive fac-box-premium animate-pop-in" onclick="selectFacSiswa('${d.nama}', this)">
+                        <div class="icon-wrapper"><i class="ti ti-building-community"></i></div>
+                        <b>${d.nama}</b>
+                        <small style="display:block; color:#64748b; margin-top:4px;">PIC: ${d.pic}</small>
+                    </div>`;
+                });
+
+                if (document.getElementById('admin-table-fasilitas')) document.getElementById('admin-table-fasilitas').innerHTML = htmlAdmin || '<tr><td colspan="3">Data kosong.</td></tr>';
+                if (document.getElementById('siswa-fac-grid')) document.getElementById('siswa-fac-grid').innerHTML = htmlSiswa || '<p class="text-muted" style="grid-column:1/-1;">Fasilitas belum ditambahkan Admin.</p>';
+            });
+
+            onSnapshot(query(collection(db, "kerusakan"), orderBy("timestamp", "desc")), (snapshot) => {
+                let htmlAdmin = '';
+                snapshot.forEach(docSnap => {
+                    const k = docSnap.data();
+                    const id = docSnap.id;
+                    let badgeClass = k.status === 'Selesai' ? 'bg-green' : k.status === 'Proses' ? 'bg-orange' : 'bg-red';
+
+                    let imagePreviewHtml = '';
+                    if (k.foto) {
+                        imagePreviewHtml = `<br><img src="${k.foto}" style="max-width:70px; max-height:50px; object-fit:cover; border-radius:6px; margin-top:8px; border:1px solid #cbd5e1; cursor:zoom-in;" onclick="event.stopPropagation(); window.viewFullImage('${k.foto}')" title="Klik untuk perbesar">`;
+                    }
+
+                    htmlAdmin += `
+                    <tr onclick="cycleKerusakan('${id}', '${k.status}', '${k.barang}')" style="cursor:pointer;" title="Klik untuk ubah status">
+                        <td><b>${k.barang}</b>${imagePreviewHtml}<br><small style="color:#64748b;">Pelapor: ${k.pelapor || 'Sistem'}</small></td>
+                        <td><p style="margin:0 0 5px 0; font-size:13px; color:#475569;">${k.deskripsi}</p></td>
+                        <td><span class="badge ${badgeClass}">${k.status}</span></td>
+                    </tr>`;
+                });
+                if (document.getElementById('admin-table-kerusakan')) document.getElementById('admin-table-kerusakan').innerHTML = htmlAdmin || '<tr><td colspan="3" style="text-align:center; color:#64748b;">Belum ada laporan kerusakan.</td></tr>';
+            });
+
+            onSnapshot(query(collection(db, "notifikasi"), orderBy("timestamp", "desc")), (snapshot) => {
+                let htmlNotif = '', unreadCount = 0;
+                snapshot.forEach(docSnap => {
+                    const n = docSnap.data();
+                    const id = docSnap.id;
+                    if (!n.read) unreadCount++;
+
+                    let actionBtn = '';
+                    if (n.type === 'kerusakan_action' && !n.read) {
+                        actionBtn = `
+                        <div style="margin-top: 10px;">
+                            <button class="btn btn-success" style="padding: 6px 12px; font-size:12px;" onclick="event.stopPropagation(); konfirmasiKerusakanPIC('${n.kerusakanId}', '${id}')">
+                                <i class="ti ti-check"></i> Konfirmasi Perbaikan Selesai
+                            </button>
+                        </div>`;
+                    }
+
+                    let imgThumb = '';
+                    if (n.fotoKerusakan) {
+                        imgThumb = `<br><img src="${n.fotoKerusakan}" style="max-width:100px; border-radius:8px; margin-top:8px; cursor:zoom-in; border:1px solid #e2e8f0;" onclick="event.stopPropagation(); window.viewFullImage('${n.fotoKerusakan}')">`;
+                    }
+
+                    htmlNotif += `
+                    <div class="card card-interactive animate-pop-in" onclick="markRead('${id}', ${n.read})" style="border-left: 4px solid ${n.read ? '#cbd5e1' : 'var(--b1)'}; opacity: ${n.read ? '0.65' : '1'}; cursor:pointer; margin-bottom:15px;">
+                        <div style="font-size: 14px; color: #1e293b;">${n.text}</div>
+                        ${imgThumb}
+                        <div style="margin-top:6px; display:flex; align-items:center; gap:10px;">
+                            ${n.read ? '<small class="text-muted">(Sudah Dibaca)</small>' : '<span class="badge bg-orange">Baru</span>'}
+                        </div>
+                        ${actionBtn}
+                    </div>`;
+                });
+
+                if (document.getElementById('pic-list-notif')) document.getElementById('pic-list-notif').innerHTML = htmlNotif || '<p class="text-muted" style="text-align:center;">Tidak ada notifikasi.</p>';
+                if (document.getElementById('badge-notif')) {
+                    document.getElementById('badge-notif').innerText = unreadCount;
+                    document.getElementById('badge-notif').style.display = unreadCount > 0 ? 'inline-block' : 'none';
+                }
+            });
+        }
+
+        // === ENGINE MANAJEMEN STOK & PERUBAHAN STATUS ===
+        window.updateStatus = async (id, newStatus) => {
+            try {
+                const docRef = doc(db, "peminjaman", id);
+                const docSnap = await getDoc(docRef);
+
+                if (docSnap.exists() && newStatus === "Disetujui") {
+                    const data = docSnap.data();
+                    if (data.itemsBorrowed && data.itemsBorrowed.length > 0) {
+                        const facId = window.facilityIds[data.fasilitas];
+                        if (facId) {
+                            const facRef = doc(db, "fasilitas", facId);
+                            const facSnap = await getDoc(facRef);
+                            if (facSnap.exists()) {
+                                let currentItems = facSnap.data().items || [];
+                                currentItems = currentItems.map(item => {
+                                    const match = data.itemsBorrowed.find(b => b.name === item.name);
+                                    if (match) {
+                                        return { ...item, currentStock: Math.max(0, (item.currentStock || 0) - match.qty) };
+                                    }
+                                    return item;
+                                });
+                                await updateDoc(facRef, { items: currentItems });
+                            }
+                        }
+                    }
+                }
+
+                await updateDoc(docRef, { status: newStatus });
+                if (newStatus === "Disetujui") {
+                    window.showSuccessModal("Berhasil Disetujui", "Izin peminjaman fasilitas dan alokasi barang dikonfirmasi. Stok barang otomatis dipotong oleh cloud.");
+                } else {
+                    window.showToast(`Peminjaman telah ${newStatus}!`);
+                }
+            } catch (e) {
+                window.showToast("Gagal memproses persetujuan stok.", "error");
+            }
+        };
+
+        // === PENGEMBALIAN BARANG & PEMULIHAN STOK UTUH ===
+        window.kembalikanBarang = async (id) => {
+            try {
+                const docRef = doc(db, "peminjaman", id);
+                const docSnap = await getDoc(docRef);
+                if (docSnap.exists()) {
+                    const data = docSnap.data();
+                    if (data.itemsBorrowed && data.itemsBorrowed.length > 0) {
+                        const facId = window.facilityIds[data.fasilitas];
+                        if (facId) {
+                            const facRef = doc(db, "fasilitas", facId);
+                            const facSnap = await getDoc(facRef);
+                            if (facSnap.exists()) {
+                                let currentItems = facSnap.data().items || [];
+                                currentItems = currentItems.map(item => {
+                                    const match = data.itemsBorrowed.find(b => b.name === item.name);
+                                    if (match) {
+                                        return { ...item, currentStock: Math.min(item.totalStock, (item.currentStock || 0) + match.qty) };
+                                    }
+                                    return item;
+                                });
+                                await updateDoc(facRef, { items: currentItems });
+                            }
+                        }
+                    }
+                    await updateDoc(docRef, { status: "Sudah Dikembalikan" });
+                    window.showSuccessModal("Pengembalian Berhasil", "Fasilitas dan barang lab telah diterima kembali dalam kondisi baik. Stok inventaris dikembalikan utuh.");
+                }
+            } catch (e) {
+                window.showToast("Gagal memulihkan stok inventaris.", "error");
+            }
+        };
+
+        // === LAPOR KERUSAKAN DENGAN UPLOAD FOTO PROOF (SUDAH DIPERBAIKI) ===
+        window.submitLaporKerusakan = async () => {
+            const barang = document.getElementById('l-barang').value.trim();
+            const deskripsi = document.getElementById('l-deskripsi').value.trim();
+            const fileInput = document.getElementById('l-foto');
+
+            // Mengambil elemen tombol secara dinamis agar bisa diubah statusnya
+            const btnKirim = document.querySelector('#page-siswa-lapor .btn-danger');
+
+            if (!barang || !deskripsi) return window.showToast("Semua kolom wajib diisi!", "error");
+
+            // 1. Kunci tombol & ubah teks agar user tahu proses kompresi sedang berjalan
+            if (btnKirim) {
+                btnKirim.disabled = true;
+                btnKirim.innerHTML = `<i class="ti ti-loader animate-spin"></i> Mengompresi & Mengirim...`;
+            }
+
+            try {
+                let base64Image = "";
+                // 2. Jika user mengunggah foto, jalankan kompresi otomatis di background
+                if (fileInput && fileInput.files.length > 0) {
+                    window.showToast("Sedang mengompresi gambar bukti...", "success");
+                    base64Image = await compressImage(fileInput.files[0]);
+                }
+
+                // 3. Simpan data asli ke Firebase setelah kompresi selesai (Terkirim Sendiri secara otomatis)
+                await addDoc(collection(db, "kerusakan"), {
+                    barang: barang,
+                    deskripsi: deskripsi,
+                    status: 'Belum',
+                    foto: base64Image,
+                    pelapor: window.currentUser.name,
+                    timestamp: Date.now()
+                });
+
+                // 4. Tampilkan pop-up sukses setelah penyimpanan cloud berhasil
+                window.showSuccessModal("Laporan Terkirim", "Dokumentasi kerusakan terunggah ke database cloud. Admin & PIC sekarang dapat meninjau bukti foto secara langsung.");
+
+                // Reset isi form laporan
+                document.getElementById('l-barang').value = '';
+                document.getElementById('l-deskripsi').value = '';
+                if (fileInput) fileInput.value = '';
+
+                // Alihkan halaman secara otomatis ke halaman utama siswa
+                switchMenu('siswa-form', document.querySelectorAll('.nav-item')[0]);
+
+            } catch (error) {
+                console.error("Error saat mengirim laporan:", error);
+                window.showToast("Gagal mengirim laporan! Terjadi kesalahan koneksi cloud.", "error");
+            } finally {
+                // 5. Kembalikan tombol ke kondisi semula setelah seluruh proses selesai/gagal
+                if (btnKirim) {
+                    btnKirim.disabled = false;
+                    btnKirim.innerHTML = `<i class="ti ti-alert-triangle"></i> Kirim Laporan`;
+                }
+            }
+        };
+
+        window.cycleKerusakan = async (id, currentStatus, barang) => {
+            if (currentStatus === 'Belum') {
+                const docSnap = await getDoc(doc(db, "kerusakan", id));
+                const fotoBukti = docSnap.exists() ? (docSnap.data().foto || "") : "";
+
+                await updateDoc(doc(db, "kerusakan", id), { status: 'Proses' });
+                await addDoc(collection(db, "notifikasi"), {
+                    type: 'kerusakan_action',
+                    kerusakanId: id,
+                    text: `<b>TINDAKAN KOREKTIF:</b> Fasilitas "${barang}" rusak. Segera lakukan inspeksi lapangan dan perbaikan fisik.`,
+                    fotoKerusakan: fotoBukti,
+                    read: false,
+                    timestamp: Date.now()
+                });
+                window.showToast("Status diproses. Bukti visual diteruskan ke PIC!");
+            } else if (currentStatus === 'Proses') {
+                window.showToast("Fasilitas masih dalam pengerjaan teknisi PIC.", "error");
+            } else if (currentStatus === 'Selesai') {
+                window.showToast("Fasilitas ini sudah dinyatakan pulih kembali.", "success");
+            }
+        };
+
+        window.konfirmasiKerusakanPIC = async (kerusakanId, notifId) => {
+            await updateDoc(doc(db, "kerusakan", kerusakanId), { status: 'Selesai' });
+            await updateDoc(doc(db, "notifikasi", notifId), { read: true });
+            window.showSuccessModal("Selesai Diperbaiki", "Laporan ditutup. Status kerusakan bertanda Selesai secara global.");
+        };
+
+        window.markRead = async (id, isRead) => {
+            if (!isRead) { await updateDoc(doc(db, "notifikasi", id), { read: true }); }
+        };
+
+        window.manageJadwalClick = (id, slotNama) => {
+            const html = `
+                <p style="color:#475569; margin-bottom:15px;">Fasilitas: <b>${slotNama}</b></p>
+                <div style="display:flex; gap:10px;">
+                    <button class="btn btn-primary" style="flex:1; justify-content:center;" onclick="window.showToast('Reminder terkirim!'); window.closeModal();"><i class="ti ti-bell"></i> Kirim Notif</button>
+                    <button class="btn btn-danger" style="flex:1; justify-content:center;" onclick="updateStatus('${id}', 'Dibatalkan PIC'); window.closeModal();"><i class="ti ti-x"></i> Batalkan Izin</button>
+                </div>`;
+            window.showModal("Kelola Peminjaman", html, "", () => { }, false);
+        };
+
+        window.loadPengaturan = async () => {
+            const docSnap = await getDoc(doc(db, "settings", "global"));
+            if (docSnap.exists()) {
+                window.batasPinjamGlobal = parseInt(docSnap.data().batasPinjam) || 2;
+            }
+            if (document.getElementById('set-batas')) { document.getElementById('set-batas').value = window.batasPinjamGlobal; }
+        };
+
+        window.savePengaturan = async () => {
+            const batas = document.getElementById('set-batas').value;
+            if (!batas || batas < 1) return window.showToast("Masukkan angka valid!", "error");
+            await setDoc(doc(db, "settings", "global"), { batasPinjam: parseInt(batas) });
+            window.batasPinjamGlobal = parseInt(batas);
+            window.showSuccessModal("Pengaturan Berhasil", `Maksimal durasi peminjaman diset kuota ${batas} jam pelajaran.`);
+        };
+
+        function generateJamMulaiOptions() {
+            const select = document.getElementById('p-jam-mulai');
+            if (!select) return;
+            select.innerHTML = '<option value="">-- Jam Mulai --</option>';
+            for (let i = 1; i <= 10; i++) {
+                select.innerHTML += `<option value="${i}">Jam Ke-${i}</option>`;
+            }
+        }
+
+        window.syncJamSelesaiOptions = () => {
+            const mulaiVal = parseInt(document.getElementById('p-jam-mulai').value);
+            const selesaiSelect = document.getElementById('p-jam-selesai');
+
+            selesaiSelect.innerHTML = '<option value="">-- Jam Selesai --</option>';
+            if (!mulaiVal) return;
+
+            const maxSelesai = mulaiVal + window.batasPinjamGlobal - 1;
+            const batasAkhirLoop = Math.min(10, maxSelesai);
+
+            for (let i = mulaiVal; i <= batasAkhirLoop; i++) {
+                selesaiSelect.innerHTML += `<option value="${i}">Jam Ke-${i}</option>`;
+            }
+        };
+
+        // === SELEKSI RUANGAN & RENDER PILIHAN STOK BARANG DI SISWA ===
+        window.selectFacSiswa = (name, el) => {
+            document.querySelectorAll('.fac-box').forEach(b => b.classList.remove('active'));
+            el.classList.add('active');
+            window.selectedFac = name;
+
+            const targetFac = window.allFasilitas.find(f => f.nama === name);
+            const containerItems = document.getElementById('siswa-items-section');
+            const listItemsView = document.getElementById('siswa-items-list');
+
+            if (targetFac && targetFac.items && targetFac.items.length > 0) {
+                containerItems.style.display = 'block';
+                let htmlOutput = '';
+                targetFac.items.forEach(item => {
+                    htmlOutput += `
+                    <div style="display:flex; justify-content:between; align-items:center; padding:12px; border-bottom:1px solid #f1f5f9; gap:15px;">
+                        <div style="flex:1;">
+                            <span style="font-weight:600; color:#1e293b; font-size:14px;">${item.name}</span><br>
+                            <small class="badge bg-blue-soft" style="padding:2px 8px; margin-top:4px; display:inline-block;">Tersedia: ${item.currentStock} / ${item.totalStock} Unit</small>
+                        </div>
+                        <input type="number" class="student-item-qty" data-name="${item.name}" data-max="${item.currentStock}" min="0" max="${item.currentStock}" value="0" style="width:80px; padding:8px; text-align:center; margin:0; border-radius:8px; border:1px solid #cbd5e1;">
+                    </div>`;
+                });
+                listItemsView.innerHTML = htmlOutput;
+            } else {
+                containerItems.style.display = 'block';
+                listItemsView.innerHTML = '<p class="text-muted" style="margin:0; padding:10px; font-size:13px;"><i class="ti ti-info-circle"></i> Ruangan ini tidak memiliki inventaris alat mandiri khusus yang dapat dipinjam terpisah.</p>';
+            }
+        };
+
+        window.submitPinjamSiswa = async () => {
+            const tgl = document.getElementById('p-date').value;
+            const jMulai = document.getElementById('p-jam-mulai').value;
+            const jSelesai = document.getElementById('p-jam-selesai').value;
+            const tujuan = document.getElementById('p-tujuan').value.trim();
+
+            if (!window.selectedFac || !tgl || !jMulai || !jSelesai || !tujuan) {
+                return window.showToast("Lengkapi seluruh formulir pengajuan peminjaman!", "error");
+            }
+
+            // Hitung kalkulasi item bawaan
+            let itemsBorrowed = [];
+            let itemsSummaryText = [];
+            const inputElements = document.querySelectorAll('.student-item-qty');
+
+            let stokValid = true;
+            inputElements.forEach(input => {
+                const qty = parseInt(input.value) || 0;
+                const name = input.getAttribute('data-name');
+                const maxStok = parseInt(input.getAttribute('data-max')) || 0;
+
+                if (qty > 0) {
+                    if (qty > maxStok) {
+                        window.showToast(`Kuantitas pinjam ${name} melebihi batas stok!`, "error");
+                        stokValid = false;
+                        return;
+                    }
+                    itemsBorrowed.push({ name: name, qty: qty });
+                    itemsSummaryText.push(`${name} (${qty}x)`);
+                }
+            });
+
+            if (!stokValid) return;
+
+            try {
+                await addDoc(collection(db, "peminjaman"), {
+                    peminjam: window.currentUser.name,
+                    fasilitas: window.selectedFac,
+                    tanggal: tgl,
+                    jamMulai: parseInt(jMulai),
+                    jamSelesai: parseInt(jSelesai),
+                    tujuan: tujuan,
+                    itemsBorrowed: itemsBorrowed,
+                    itemsSummary: itemsSummaryText.length > 0 ? itemsSummaryText.join(', ') : 'Hanya Ruangan',
+                    status: "Menunggu",
+                    timestamp: Date.now()
+                });
+                window.showSuccessModal("Pengajuan Berhasil", "Permohonan pinjam sarpras & alokasi barang berhasil masuk antrean cloud. Menunggu validasi PIC.");
+                document.getElementById('p-tujuan').value = '';
+                if (document.getElementById('siswa-items-section')) document.getElementById('siswa-items-section').style.display = 'none';
+                switchMenu('siswa-status', document.querySelectorAll('.nav-item')[1]);
+            } catch (e) {
+                window.showToast("Gagal memproses ke server cloud.", "error");
+            }
+        };
+
+        // === TAMBAH DATA MASTER BESERTA BARANG & JUMLAH STOK ===
+        window.tambahFasilitas = () => {
+            const html = `
+                <input type="text" id="new-fac-name" class="modal-input" placeholder="Nama Fasilitas (Mis: Lab Kimia)">
+                <input type="text" id="new-fac-cat" class="modal-input" placeholder="Kategori (Mis: Laboratorium)">
+                <input type="text" id="new-fac-pic" class="modal-input" placeholder="Nama PIC (Mis: Bu Siti)">
+                <textarea id="new-fac-items" class="modal-input" rows="4" placeholder="Daftar Barang & Jumlah Stok (Format: Nama:Stok, Nama:Stok)\nContoh: Mikroskop:5, Tabung Reaksi:30, Gelas Ukur:15" style="margin-top:10px; border-radius:10px; font-size:13px; font-family:inherit; width:100%; box-sizing:border-box; padding:12px; border:1.5px solid #e2e8f0; resize:none;"></textarea>
+            `;
+            window.showModal("Tambah Fasilitas Baru", html, "Simpan Fasilitas", async () => {
+                const nama = document.getElementById('new-fac-name').value.trim();
+                const kat = document.getElementById('new-fac-cat').value.trim();
+                const pic = document.getElementById('new-fac-pic').value.trim();
+                const itemsText = document.getElementById('new-fac-items').value.trim();
+
+                let itemsArray = [];
+                if (itemsText) {
+                    const parts = itemsText.split(',');
+                    parts.forEach(p => {
+                        const sub = p.split(':');
+                        if (sub.length === 2) {
+                            const itemName = sub[0].trim();
+                            const itemStock = parseInt(sub[1].trim()) || 0;
+                            if (itemName) {
+                                itemsArray.push({
+                                    name: itemName,
+                                    totalStock: itemStock,
+                                    currentStock: itemStock
+                                });
+                            }
+                        }
+                    });
+                }
+
+                if (nama && kat && pic) {
+                    await addDoc(collection(db, "fasilitas"), {
+                        nama,
+                        kategori: kat,
+                        pic,
+                        items: itemsArray,
+                        timestamp: Date.now()
+                    });
+                    window.showToast("Fasilitas & Data Stok berhasil didaftarkan!");
+                } else {
+                    window.showToast("Gagal, nama, kategori, dan PIC wajib terisi!", "error");
+                }
+            });
+        };
+
+        window.editMaster = (id, namaLama) => {
+            const html = `<p style="margin-bottom:10px; font-size:13px; color:#64748b;">Ganti nama fasilitas/ruangan master:</p>
+                          <input type="text" id="edit-fac-name" class="modal-input" value="${namaLama}">`;
+            window.showModal("Edit Fasilitas", html, "Perbarui", async () => {
+                const baru = document.getElementById('edit-fac-name').value.trim();
+                if (baru) {
+                    await updateDoc(doc(db, "fasilitas", id), { nama: baru });
+                    window.showToast("Data fasilitas diperbarui!");
+                }
+            });
+        };
+    </script>
+
+    <style>
+        :root {
+            --b1: #1e40af;
+            --b2: #3b82f6;
+            --green: #10b981;
+            --bg: #f8fafc;
+            --surface: #ffffff;
+            --text: #0f172a;
+        }
+
+        body {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            background: var(--bg);
+            margin: 0;
+            color: var(--text);
+            overflow-x: hidden;
+        }
+
+        #login-page {
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            background: linear-gradient(135deg, var(--b1) 0%, #0c4a6e 100%);
+            position: relative;
+            transition: opacity 0.5s ease;
+            overflow-x: hidden;
+        }
+
+        #login-page::before,
+        #login-page::after {
+            content: '';
+            position: absolute;
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(56, 189, 248, 0.2) 0%, rgba(56, 189, 248, 0) 70%);
+            z-index: 1;
+        }
+
+        #login-page::before {
+            width: 70vw;
+            height: 70vw;
+            max-width: 600px;
+            max-height: 600px;
+            top: -10%;
+            right: -10%;
+        }
+
+        #login-page::after {
+            width: 50vw;
+            height: 50vw;
+            max-width: 400px;
+            max-height: 400px;
+            bottom: 5%;
+            left: -10%;
+        }
+
+        .login-header-section {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 40px 20px 20px 20px;
+            z-index: 10;
+        }
+
+        .logo-pill {
+            background: white;
+            padding: 8px 18px;
+            border-radius: 99px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 20px;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
+        }
+
+        .logo-pill img {
+            width: 26px;
+            height: 26px;
+        }
+
+        .logo-pill span {
+            color: var(--b1);
+            font-weight: 700;
+            font-size: 13px;
+            letter-spacing: -0.2px;
+        }
+
+        .welcome-title {
+            color: white;
+            font-size: 24px;
+            font-weight: 700;
+            text-align: center;
+            margin: 0 0 5px 0;
+        }
+
+        .sarpram-big-text {
+            font-family: 'Anton', sans-serif;
+            color: white;
+            font-size: clamp(80px, 15vw, 140px);
+            line-height: 1;
+            margin: 0;
+            text-align: center;
+            transform: scaleY(1.35);
+            padding: 10px 0;
+        }
+
+        .sub-title {
+            color: rgba(255, 255, 255, 0.9);
+            font-size: 14px;
+            font-weight: 500;
+            text-align: center;
+            margin: 15px 0 0 0;
+        }
+
+        .login-card-section {
+            background: white;
+            flex: 1;
+            border-top-left-radius: 40px;
+            border-top-right-radius: 40px;
+            display: flex;
+            justify-content: center;
+            padding: 40px 20px;
+            z-index: 10;
+            box-shadow: 0 -15px 30px rgba(0, 0, 0, 0.1);
+            transition: all 0.5s cubic-bezier(0.68, -0.55, 0.27, 1.55);
+        }
+
+        .login-box {
+            width: 100%;
+            max-width: 380px;
+            text-align: center;
+        }
+
+        .login-box p.hint {
+            font-size: 12px;
+            color: #64748b;
+            margin-top: 5px;
+            margin-bottom: 15px;
+        }
+
+        input,
+        select,
+        textarea {
+            width: 100%;
+            padding: 16px;
+            margin: 10px 0;
+            border: 1.5px solid #e2e8f0;
+            border-radius: 12px;
+            box-sizing: border-box;
+            outline: none;
+            font-family: inherit;
+            font-size: 14px;
+            background: #ffffff;
+            transition: all 0.2s ease;
+        }
+
+        input:focus,
+        select:focus,
+        textarea:focus {
+            border-color: var(--b2);
+            box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.15);
+        }
+
+        .btn-masuk-solid {
+            background: var(--b1);
+            color: white;
+            width: 100%;
+            margin-top: 15px;
+            padding: 18px;
+            font-size: 16px;
+            font-weight: 700;
+            letter-spacing: 0.5px;
+            border-radius: 12px;
+            border: none;
+            cursor: pointer;
+            transition: filter 0.2s;
+        }
+
+        .btn-masuk-solid:hover {
+            filter: brightness(0.9);
+        }
+
+        @keyframes shake {
+
+            0%,
+            100% {
+                transform: translateX(0);
+            }
+
+            20%,
+            60% {
+                transform: translateX(-10px);
+            }
+
+            40%,
+            80% {
+                transform: translateX(10px);
+            }
+        }
+
+        .container {
+            display: flex;
+            height: 100vh;
+            overflow: hidden;
+            background: #fdfdfd;
+        }
+
+        .sidebar {
+            width: 280px;
+            background: var(--surface);
+            border-right: 1px solid #e2e8f0;
+            display: flex;
+            flex-direction: column;
+            z-index: 1000;
+            transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            flex-shrink: 0;
+        }
+
+        .sidebar-header {
+            padding: 30px 24px;
+            border-bottom: 1px solid #f1f5f9;
+            background: linear-gradient(to bottom right, #ffffff, #f8fafc);
+        }
+
+        .sidebar-menu {
+            flex: 1;
+            padding: 20px 14px;
+            overflow-y: auto;
+        }
+
+        .main-wrapper {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            min-width: 0;
+        }
+
+        .mobile-topbar {
+            display: none;
+            background: var(--surface);
+            padding: 16px 20px;
+            border-bottom: 1px solid #e2e8f0;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .main {
+            flex: 1;
+            padding: 30px;
+            overflow-y: auto;
+            overflow-x: hidden;
+        }
+
+        .card {
+            background: var(--surface);
+            padding: 25px;
+            border-radius: 16px;
+            border: 1px solid #e2e8f0;
+            margin-bottom: 25px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.02);
+            transition: transform 0.2s, box-shadow 0.2s;
+            position: relative;
+        }
+
+        .card-interactive:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 15px 25px -5px rgba(0, 0, 0, 0.06);
+        }
+
+        .grid-2 {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 20px;
+        }
+
+        .grid-3 {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 20px;
+        }
+
+        .grid-4 {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 20px;
+        }
+
+        .stat-card {
+            padding: 25px;
+            border-radius: 16px;
+            background: var(--surface);
+            border: 1px solid #e2e8f0;
+            border-left: 5px solid var(--b1);
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .stat-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 15px 25px -8px rgba(0, 0, 0, 0.1);
+        }
+
+        .stat-card h1 {
+            font-family: 'Heebo', sans-serif;
+            font-weight: 900;
+        }
+
+        .schedule-card {
+            background: white;
+            border: 1px solid #e2e8f0;
+            border-radius: 14px;
+            padding: 18px;
+            display: flex;
+            align-items: center;
+            gap: 20px;
+            cursor: pointer;
+            border-left: 4px solid var(--green);
+        }
+
+        .schedule-time {
+            background: #eff6ff;
+            color: #2563eb;
+            padding: 12px 16px;
+            border-radius: 10px;
+            font-weight: 700;
+            font-size: 13px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            white-space: nowrap;
+        }
+
+        .btn {
+            padding: 12px 22px;
+            border-radius: 10px;
+            border: none;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            transition: all 0.2s ease;
+        }
+
+        .btn-primary {
+            background: var(--b1);
+            color: white;
+        }
+
+        .btn-danger {
+            background: #ef4444;
+            color: white;
+        }
+
+        .btn-success {
+            background: #10b981;
+            color: white;
+        }
+
+        .btn-icon {
+            padding: 10px;
+            border-radius: 8px;
+        }
+
+        .nav-item {
+            padding: 15px 18px;
+            cursor: pointer;
+            border-radius: 10px;
+            margin-bottom: 6px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            color: #64748b;
+            font-size: 14px;
+            font-weight: 500;
+            transition: all 0.2s;
+        }
+
+        .nav-item:hover,
+        .nav-item.active {
+            background: #f0f6ff;
+            color: var(--b1);
+            font-weight: 600;
+            transform: scale(1.02);
+        }
+
+        .badge {
+            padding: 6px 12px;
+            border-radius: 99px;
+            font-size: 12px;
+            font-weight: 700;
+        }
+
+        .bg-green {
+            background: #dcfce7;
+            color: #15803d;
+        }
+
+        .bg-orange {
+            background: #ffedd5;
+            color: #c2410c;
+        }
+
+        .bg-red {
+            background: #fee2e2;
+            color: #b91c1c;
+        }
+
+        .bg-blue-soft {
+            background: #f0f5ff;
+            color: #1d4ed8;
+        }
+
+        .table-responsive {
+            width: 100%;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 14px;
+            min-width: 600px;
+        }
+
+        th,
+        td {
+            text-align: left;
+            padding: 16px;
+            border-bottom: 1px solid #f1f5f9;
+        }
+
+        th {
+            background: #f8fafc;
+            font-weight: 600;
+            color: #475569;
+        }
+
+        .fac-box-premium {
+            border: 1.5px solid #e2e8f0;
+            padding: 20px 15px;
+            text-align: center;
+            border-radius: 16px;
+            cursor: pointer;
+            background: white;
+            transition: all 0.2s ease;
+        }
+
+        .fac-box-premium.active {
+            border-color: var(--b2);
+            background: #eff6ff;
+            box-shadow: 0 0 0 1px var(--b2);
+            transform: scale(1.03);
+        }
+
+        .fac-box-premium .icon-wrapper {
+            width: 50px;
+            height: 50px;
+            background: #f1f5f9;
+            color: var(--b1);
+            border-radius: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto 12px auto;
+            font-size: 24px;
+        }
+
+        .fac-box-premium.active .icon-wrapper {
+            background: var(--b2);
+            color: white;
+        }
+
+        .modal-input {
+            width: 100%;
+            padding: 12px;
+            margin: 8px 0;
+            border: 1.5px solid #e2e8f0;
+            border-radius: 10px;
+            box-sizing: border-box;
+        }
+
+        .animate-pop-in {
+            animation: popIn 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        @keyframes popIn {
+            from {
+                transform: scale(0.85);
+                opacity: 0;
+            }
+
+            to {
+                transform: scale(1);
+                opacity: 1;
+            }
+        }
+
+        .toast {
+            position: fixed;
+            top: 30px;
+            right: -400px;
+            background: white;
+            padding: 16px 25px;
+            box-shadow: 0 20px 30px -10px rgba(0, 0, 0, 0.15);
+            border-radius: 14px;
+            transition: 0.5s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+            z-index: 12000;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            border-left: 5px solid var(--b1);
+            font-size: 14px;
+        }
+
+        .toast.show {
+            right: 20px;
+        }
+
+        .toast.success {
+            border-left-color: #10b981;
+            color: #065f46;
+        }
+
+        .toast.error {
+            border-left-color: #ef4444;
+            color: #991b1b;
+        }
+
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(15, 23, 42, 0.45);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 10000;
+            backdrop-filter: blur(5px);
+            padding: 20px;
+            box-sizing: border-box;
+        }
+
+        .modal-box {
+            background: white;
+            padding: 30px;
+            border-radius: 20px;
+            width: 100%;
+            max-width: 440px;
+            box-shadow: 0 30px 60px -15px rgba(0, 0, 0, 0.25);
+            animation: modalPop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+            box-sizing: border-box;
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+
+        @keyframes modalPop {
+            from {
+                transform: scale(0.8);
+                opacity: 0;
+            }
+
+            to {
+                transform: scale(1);
+                opacity: 1;
+            }
+        }
+
+        .success-checkmark-wrapper {
+            width: 60px;
+            height: 60px;
+            background: #e6f4ea;
+            color: #137333;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 30px;
+            margin: 0 auto 15px auto;
+            animation: checkPulse 1.5s infinite;
+        }
+
+        @keyframes checkPulse {
+            0% {
+                box-shadow: 0 0 0 0 rgba(19, 115, 51, 0.4);
+            }
+
+            70% {
+                box-shadow: 0 0 0 15px rgba(19, 115, 51, 0);
+            }
+
+            100% {
+                box-shadow: 0 0 0 0 rgba(19, 115, 51, 0);
+            }
+        }
+
+        @media (max-width: 1024px) {
+            .grid-4 {
+                grid-template-columns: repeat(2, 1fr);
+            }
+
+            .grid-3 {
+                grid-template-columns: repeat(2, 1fr);
+            }
+
+            .sidebar {
+                position: fixed;
+                top: 0;
+                left: 0;
+                height: 100vh;
+                transform: translateX(-100%);
+            }
+
+            .sidebar.show {
+                transform: translateX(0);
+            }
+
+            .mobile-topbar {
+                display: flex;
+            }
+        }
+
+        @media (max-width: 768px) {
+
+            .grid-4,
+            .grid-3,
+            .grid-2 {
+                grid-template-columns: 1fr;
+            }
+
+            .main {
+                padding: 20px;
+            }
+
+            .login-card-section {
+                padding: 30px 20px;
+                border-top-left-radius: 30px;
+                border-top-right-radius: 30px;
+            }
+
+            .schedule-card {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 10px;
+            }
+
+            .status-card-flex {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 12px;
+            }
+
+            .stat-card h1 {
+                font-size: 35px !important;
+            }
+
+            .welcome-title {
+                font-size: 20px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="custom-toast" class="toast">Notifikasi</div>
+
+    <div id="success-pop-modal" class="modal-overlay">
+        <div class="modal-box" style="text-align: center;">
+            <div class="success-checkmark-wrapper"><i class="ti ti-circle-check"></i></div>
+            <h3 id="success-modal-title" style="margin: 0 0 10px 0; font-size: 20px; color: #1e293b; font-weight: 700;">
+                Sukses</h3>
+            <p id="success-modal-msg" style="color: #64748b; font-size: 14px; line-height: 1.6; margin-bottom: 25px;">
+                Deskripsi</p>
+            <button class="btn btn-primary" style="width: 100%; justify-content: center; padding: 14px;"
+                onclick="closeSuccessModal()">Selesai & Tutup</button>
+        </div>
+    </div>
+
+    <div id="custom-modal" class="modal-overlay">
+        <div class="modal-box">
+            <h3 id="modal-title" style="margin-top: 0; color: var(--b1); font-size: 18px; font-weight: 700;">Judul</h3>
+            <div id="modal-body" style="font-size: 14px; color: #475569; margin: 15px 0 20px 0;">Isi</div>
+            <div class="modal-footer" id="modal-footer" style="display: flex; justify-content: flex-end; gap: 10px;">
+                <button class="btn" style="background:#f1f5f9; color:#475569; padding: 10px 15px;"
+                    onclick="closeModal()">Batal</button>
+                <button class="btn btn-primary" id="modal-confirm-btn" style="padding: 10px 15px;">Konfirmasi</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="sidebar-overlay"
+        style="position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.3); display:none; z-index:999; backdrop-filter: blur(2px);"
+        onclick="toggleSidebar()"></div>
+
+    <div id="login-page">
+        <div class="login-header-section animate-pop-in">
+            <div class="logo-pill">
+                <img src="logoman.jpg" alt="Logo MAN 2">
+                <span>MAN 2 KOTA KEDIRI</span>
+            </div>
+            <h2 class="welcome-title">SELAMAT DATANG</h2>
+            <h1 class="sarpram-big-text">SARPRAM</h1>
+            <p class="sub-title">Sistem Terpadu Manajemen Madrasah</p>
+        </div>
+
+        <div class="login-card-section animate-pop-in">
+            <div class="login-box">
+                <p class="hint">Uji Coba Multi-Akun: <b>siswa</b> / <b>siswa2</b> (Password: siswa123)</p>
+                <input type="text" id="username" placeholder="Username (siswa/siswa2/pic/admin)">
+                <input type="password" id="password" placeholder="Password">
+                <select id="role">
+                    <option value="siswa">Login sebagai Siswa</option>
+                    <option value="pic">Login sebagai PIC Fasilitas</option>
+                    <option value="admin">Login sebagai Admin Sarpras</option>
+                </select>
+                <button class="btn-masuk-solid" onclick="handleLogin()">MASUK</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="app-page" style="display: none;">
+        <div class="container">
+
+            <div class="sidebar" id="sidebar">
+                <div class="sidebar-header">
+                    <div
+                        style="width: 45px; height: 45px; background: linear-gradient(135deg, var(--b1) 0%, var(--b2) 100%); color: white; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 22px; margin-bottom: 12px;">
+                        <i class="ti ti-user-filled"></i>
+                    </div>
+                    <h3 id="user-display" style="margin:0; color:#0f172a; font-size: 16px; font-weight: 700;">User</h3>
+                    <div id="role-display" style="font-size: 13px; color: #64748b; margin-top: 4px; font-weight: 500;">
+                        Role</div>
+                </div>
+                <div class="sidebar-menu" id="sidebar-menu"></div>
+                <div style="padding: 20px; border-top: 1px solid #f1f5f9;">
+                    <button class="btn" onclick="location.reload()"
+                        style="width: 100%; justify-content: center; background: #fee2e2; color: #ef4444; border-radius: 10px;"><i
+                            class="ti ti-logout"></i> Keluar</button>
+                </div>
+            </div>
+
+            <div class="main-wrapper">
+                <div class="mobile-topbar">
+                    <button
+                        style="background:none; border:none; font-size:24px; color:var(--b1); padding:0; cursor:pointer;"
+                        onclick="toggleSidebar()"><i class="ti ti-menu-2"></i></button>
+                    <h3 style="margin:0; font-size: 16px; color: var(--b1); font-weight:700;">SIM SARPRAM M2KK</h3>
+                </div>
+
+                <div class="main">
+
+                    <div id="page-pic-dashboard" class="inner-page">
+                        <h2 style="margin-bottom: 20px; font-weight:700; font-size:20px;">Dashboard PIC Fasilitas</h2>
+                        <div class="grid-2">
+                            <div class="stat-card animate-pop-in"
+                                onclick="switchMenu('pic-permintaan', document.querySelectorAll('.nav-item')[1])">
+                                <div
+                                    style="color: #64748b; font-size: 12px; font-weight: 600; text-transform: uppercase;">
+                                    Menunggu Validasi</div>
+                                <h1 id="stat-pic-menunggu" style="margin: 5px 0; color: var(--b1); font-size: 45px;">0
+                                </h1>
+                                <small style="color: var(--b1); font-weight: 600;">Lihat Pengajuan &rarr;</small>
+                            </div>
+                            <div class="stat-card animate-pop-in" style="border-left-color: #10b981;"
+                                onclick="switchMenu('pic-permintaan', document.querySelectorAll('.nav-item')[1])">
+                                <div
+                                    style="color: #64748b; font-size: 12px; font-weight: 600; text-transform: uppercase;">
+                                    Total Masuk</div>
+                                <h1 id="stat-pic-total" style="margin: 5px 0; color: #047857; font-size: 45px;">0</h1>
+                                <small style="color: #047857; font-weight: 600;">Log Riwayat Cloud &rarr;</small>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="page-pic-permintaan" class="inner-page">
+                        <h2 style="margin-bottom: 20px; font-weight:700; font-size:20px;">Daftar Permintaan Masuk</h2>
+                        <div class="card card-interactive" style="padding:0;">
+                            <div class="table-responsive">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Peminjam & Sarpras</th>
+                                            <th>Tanggal, Durasi & Tujuan</th>
+                                            <th>Aksi</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="pic-table-permintaan"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="page-pic-jadwal" class="inner-page">
+                        <h2 style="margin-bottom: 10px; font-weight:700; font-size:20px;">Jadwal Fasilitas Aktif</h2>
+                        <p style="font-size: 13px; color: #64748b; margin-bottom: 20px;">Sinkronisasi otomatis
+                            ketersediaan barang dan pemakaian ruangan.</p>
+                        <div id="pic-schedule-container" style="display: flex; flex-direction: column; gap: 12px;">
+                        </div>
+                    </div>
+
+                    <div id="page-pic-notif" class="inner-page">
+                        <h2 style="margin-bottom: 20px; font-weight:700; font-size:20px;">Pusat Notifikasi Kendala</h2>
+                        <div id="pic-list-notif"></div>
+                    </div>
+
+                    <div id="page-admin-dashboard" class="inner-page">
+                        <h2 style="margin-bottom: 20px; font-weight:700; font-size:20px;">Beranda Utama Admin</h2>
+                        <div class="card animate-pop-in">
+                            <h3 style="margin:0 0 10px 0; font-size:16px;">Pusat Kendali Sarpras</h3>
+                            <p style="font-size: 14px; color: #64748b; margin-bottom: 20px; line-height: 1.6;">Kelola
+                                master fasilitas lengkap dengan pembatasan stok inventaris alat lab, verifikasi bukti
+                                visual kerusakan, serta pengawasan analitik.</p>
+                            <button class="btn btn-primary"
+                                onclick="switchMenu('admin-analitik', document.querySelectorAll('.nav-item')[3])"><i
+                                    class="ti ti-chart-bar"></i> Lihat Analitik <i
+                                    class="ti ti-arrow-right"></i></button>
+                        </div>
+                    </div>
+
+                    <div id="page-admin-master" class="inner-page">
+                        <div
+                            style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap:10px;">
+                            <h2 style="margin: 0; font-weight:700; font-size:20px;">Master Data Fasilitas & Inventaris
+                            </h2>
+                            <button class="btn btn-primary" onclick="tambahFasilitas()"><i class="ti ti-plus"></i>
+                                Tambah Sarpras + Stok</button>
+                        </div>
+                        <div class="card card-interactive" style="padding:0;">
+                            <div class="table-responsive">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Nama Ruangan & Inventaris</th>
+                                            <th>Kategori</th>
+                                            <th>PIC</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="admin-table-fasilitas"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="page-admin-kerusakan" class="inner-page">
+                        <h2 style="margin-bottom: 20px; font-weight:700; font-size:20px;">Log Kerusakan Sarpras (Dengan
+                            Bukti Visual)</h2>
+                        <div class="card card-interactive" style="padding:0;">
+                            <div class="table-responsive">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Fasilitas / Pelapor</th>
+                                            <th>Deskripsi Kendala</th>
+                                            <th>Status</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="admin-table-kerusakan"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="page-admin-analitik" class="inner-page">
+                        <h2 style="margin-bottom: 20px; font-weight:700; font-size:20px;">Laporan & Analitik Peminjaman
+                            Terintegrasi</h2>
+                        <div class="grid-4" style="margin-bottom: 25px;">
+                            <div class="stat-card" style="border-left-color: var(--b1); padding: 15px;">
+                                <div style="color: #64748b; font-size: 12px; font-weight: 600;">TOTAL ALOKASI</div>
+                                <h1 id="stat-admin-total" style="margin: 5px 0; color: var(--b1); font-size: 35px;">0
+                                </h1>
+                            </div>
+                            <div class="stat-card" style="border-left-color: #10b981; padding: 15px;">
+                                <div style="color: #64748b; font-size: 12px; font-weight: 600;">BERJALAN / SELESAI</div>
+                                <h1 id="stat-admin-setuju" style="margin: 5px 0; color: #10b981; font-size: 35px;">0
+                                </h1>
+                            </div>
+                            <div class="stat-card" style="border-left-color: #ef4444; padding: 15px;">
+                                <div style="color: #64748b; font-size: 12px; font-weight: 600;">DITOLAK</div>
+                                <h1 id="stat-admin-tolak" style="margin: 5px 0; color: #ef4444; font-size: 35px;">0</h1>
+                            </div>
+                            <div class="stat-card" style="border-left-color: #f97316; padding: 15px;">
+                                <div style="color: #64748b; font-size: 12px; font-weight: 600;">MENUNGGU</div>
+                                <h1 id="stat-admin-tunggu" style="margin: 5px 0; color: #f97316; font-size: 35px;">0
+                                </h1>
+                            </div>
+                        </div>
+
+                        <div class="card card-interactive" style="padding:0;">
+                            <h3 style="margin:0; padding:20px; font-size:16px; border-bottom:1px solid #f1f5f9;">Rekap
+                                Riwayat Peminjaman & Item Terbawa</h3>
+                            <div class="table-responsive">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Nama Siswa</th>
+                                            <th>Fasilitas, Tujuan & Log Barang</th>
+                                            <th>Tanggal & Jam</th>
+                                            <th>Status</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="admin-table-analitik"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="page-admin-pengaturan" class="inner-page">
+                        <h2 style="margin-bottom: 20px; font-weight:700; font-size:20px;">Pengaturan Sistem</h2>
+                        <div class="card" style="max-width: 500px;">
+                            <label
+                                style="display:block; margin-bottom:10px; font-weight:600; font-size:14px; color:#334155;">Batas
+                                Maksimal Peminjaman (Jam Pelajaran)</label>
+                            <input type="number" id="set-batas" value="2" placeholder="Contoh: 2"
+                                style="background:#f8fafc; font-weight: 700; border-radius: 10px;">
+                            <p style="font-size:12px; color:#64748b; line-height:1.5; margin:10px 0 20px 0;"><i
+                                    class="ti ti-info-circle"></i> Sistem otomatis akan membatasi rentang pilihan form
+                                siswa.</p>
+                            <button class="btn btn-primary" style="width:100%; justify-content:center;"
+                                onclick="savePengaturan()"><i class="ti ti-device-floppy"></i> Simpan Batasan
+                                Jam</button>
+                        </div>
+                    </div>
+
+                    <div id="page-siswa-form" class="inner-page">
+                        <h2 style="margin-bottom: 20px; font-weight:700; font-size:20px;">Formulir Pengajuan Peminjaman
+                        </h2>
+                        <div class="card animate-pop-in">
+                            <h3 style="margin: 0 0 8px 0; color: var(--b1); font-size:16px; font-weight:700;">1. Pilih
+                                Ruangan / Fasilitas</h3>
+                            <p style="font-size: 13px; color: #64748b; margin-bottom: 15px;">Klik salah satu kotak aset
+                                prasarana aktif:</p>
+                            <div class="grid-3" id="siswa-fac-grid"></div>
+                        </div>
+
+                        <div class="card animate-pop-in" id="siswa-items-section"
+                            style="display:none; border: 1.5px solid var(--b2);">
+                            <h3 style="margin: 0 0 8px 0; color: var(--b1); font-size:16px; font-weight:700;"><i
+                                    class="ti ti-box"></i> 2. Ketersediaan Alat & Barang Ruangan</h3>
+                            <p style="font-size: 13px; color: #64748b; margin-bottom: 15px;">Masukkan jumlah barang yang
+                                ingin kamu gunakan sesuai kuota stok aktual:</p>
+                            <div id="siswa-items-list"
+                                style="background:#f8fafc; border-radius:12px; padding:10px; border:1px solid #e2e8f0;">
+                            </div>
+                        </div>
+
+                        <div class="card animate-pop-in">
+                            <h3 style="margin: 0 0 15px 0; color: var(--b1); font-size:16px; font-weight:700;">3.
+                                Tentukan Tanggal, Jam & Tujuan</h3>
+                            <div class="grid-3">
+                                <div>
+                                    <label style="font-size:13px; font-weight:600; color:#475569;">Pilih Tanggal</label>
+                                    <input type="date" id="p-date" style="border-radius:10px;">
+                                </div>
+                                <div>
+                                    <label style="font-size:13px; font-weight:600; color:#475569;">Mulai Jam Ke-</label>
+                                    <select id="p-jam-mulai" style="border-radius:10px;"
+                                        onchange="syncJamSelesaiOptions()"></select>
+                                </div>
+                                <div>
+                                    <label style="font-size:13px; font-weight:600; color:#475569;">Hingga Jam
+                                        Ke-</label>
+                                    <select id="p-jam-selesai" style="border-radius:10px;"></select>
+                                </div>
+                            </div>
+
+                            <div style="margin-top: 15px;">
+                                <label style="font-size:13px; font-weight:600; color:#475569;">Tujuan Peminjaman</label>
+                                <input type="text" id="p-tujuan"
+                                    placeholder="Misal: Praktikum Hidrolisis, Rapat Internal Adiwiyata..."
+                                    style="border-radius:10px;">
+                            </div>
+
+                            <button class="btn btn-primary" onclick="submitPinjamSiswa()"
+                                style="margin-top: 15px; width:100%; justify-content:center; padding: 16px;"><i
+                                    class="ti ti-send"></i> Kirim Permohonan Peminjaman</button>
+                        </div>
+                    </div>
+
+                    <div id="page-siswa-status" class="inner-page">
+                        <h2 style="margin-bottom: 20px; font-weight:700; font-size:20px;">Status Pengajuan Saya</h2>
+                        <div id="status-list" style="display: flex; flex-direction: column; gap: 12px;"></div>
+                    </div>
+
+                    <div id="page-siswa-kembali" class="inner-page">
+                        <h2 style="margin-bottom: 20px; font-weight:700; font-size:20px;">Pengembalian Barang /
+                            Fasilitas</h2>
+                        <p style="font-size: 13px; color: #64748b; margin-bottom: 20px;"><i
+                                class="ti ti-info-circle"></i> Klik tombol <b>Kembalikan Barang</b> di bawah setelah
+                            aktivitas selesai. Sistem cloud akan otomatis memulihkan jumlah persediaan stok laboratorium
+                            ke kondisi semula.</p>
+                        <div id="siswa-kembali-list" style="display: flex; flex-direction: column; gap: 12px;"></div>
+                    </div>
+
+                    <div id="page-siswa-lapor" class="inner-page">
+                        <h2 style="margin-bottom: 20px; font-weight:700; font-size:20px;">Lapor Kerusakan Fasilitas</h2>
+                        <div class="card animate-pop-in">
+                            <h3 style="margin: 0 0 15px 0; color: var(--b1); font-size:16px; font-weight:700;">Isi
+                                Detail Kerusakan Objek</h3>
+                            <input type="text" id="l-barang"
+                                placeholder="Nama Fasilitas / Nama Barang (Misal: Saklar Lampu Lab Fisika)"
+                                style="border-radius:10px;">
+                            <textarea id="l-deskripsi" placeholder="Tulis rincian kerusakan secara mendalam..." rows="4"
+                                style="border-radius:10px;"></textarea>
+
+                            <div style="margin: 15px 0;">
+                                <label
+                                    style="font-size:13px; font-weight:600; color:#475569; display:block; margin-bottom:6px;">Upload
+                                    Foto Bukti</label>
+                                <input type="file" id="l-foto" accept="image/*"
+                                    style="padding:12px; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:10px;">
+                                <small
+                                    style="color:#ef4444; display:block; margin-top:6px; font-weight:600; font-style: italic;">Note:
+                                    Upload foto bukti kerusakan</small>
+                            </div>
+
+                            <button class="btn btn-danger" onclick="submitLaporKerusakan()"
+                                style="width: 100%; justify-content: center; margin-top: 10px; border-radius:10px;"><i
+                                    class="ti ti-alert-triangle"></i> Kirim Laporan</button>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+    </div>
+
+</body>
+
+</html>
